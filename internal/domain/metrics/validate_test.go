@@ -121,6 +121,16 @@ func TestValidate(t *testing.T) {
 			wantCode: CodeInvalidParams,
 		},
 		{
+			name:     "bucket con agg increase no soportado",
+			q:        MetricQuery{MachineID: "EMB-DEV-001", Metrics: []MetricSpec{{AasPath: "x", Agg: AggIncrease}}, Bucket: Bucket1h},
+			wantCode: CodeInvalidParams,
+		},
+		{
+			name:     "groupBy con agg increase no soportado",
+			q:        MetricQuery{MachineID: "EMB-DEV-001", Metrics: []MetricSpec{{AasPath: "x", Agg: AggIncrease}}, GroupBy: "payload.tipo"},
+			wantCode: CodeInvalidParams,
+		},
+		{
 			name:     "filter.valueEquals objeto es invalido (inyeccion de operador)",
 			q:        MetricQuery{MachineID: "EMB-DEV-001", Metrics: oneMetric, Filter: &ValueFilter{ValueEquals: map[string]any{"$regex": "(a+)+$"}}},
 			wantCode: CodeInvalidParams,

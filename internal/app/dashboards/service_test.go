@@ -80,7 +80,7 @@ func TestService_Catalog_RequiresMachineID(t *testing.T) {
 }
 
 func TestService_Batch_PartialFailureDoesNotAbortOthers(t *testing.T) {
-	repo := &fakeRepository{scalarResult: domain.MetricResult{Value: 42}}
+	repo := &fakeRepository{scalarResult: domain.MetricResult{Value: 42.0}}
 	svc := NewService(repo, domain.DefaultLimits(), zap.NewNop())
 
 	okQuery := domain.MetricQuery{MachineID: "EMB-DEV-001", Range: domain.Range8h, Metrics: []domain.MetricSpec{{AasPath: "peso", Agg: domain.AggAvg}}}
@@ -230,7 +230,7 @@ func TestService_Query_Raw_HappyPath(t *testing.T) {
 // ID -- esto guarda contra un error de wiring en SetLimit que descarte
 // items silenciosamente.
 func TestService_Batch_ConcurrencyLimitPreservesAllResults(t *testing.T) {
-	repo := &fakeRepository{scalarResult: domain.MetricResult{Value: 42}}
+	repo := &fakeRepository{scalarResult: domain.MetricResult{Value: 42.0}}
 	svc := NewService(repo, domain.DefaultLimits(), zap.NewNop())
 
 	const n = 15

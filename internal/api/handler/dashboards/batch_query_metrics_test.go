@@ -18,7 +18,7 @@ import (
 
 func TestBatchQueryMetrics_PartialSuccess(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	repo := &fakeRepo{result: domain.MetricResult{Value: 42}}
+	repo := &fakeRepo{result: domain.MetricResult{Value: 42.0}}
 	svc := app.NewService(repo, domain.DefaultLimits(), zap.NewNop())
 
 	r := gin.New()

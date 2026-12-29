@@ -15,12 +15,16 @@ const (
 	AggCount Agg = "count"
 	AggDelta Agg = "delta"
 	AggRaw   Agg = "raw"
+	// AggIncrease es cuanto crecio un contador en la ventana, tolerando que
+	// vuelva a cero (p. ej. el PLC reinicia la cuenta en cada lote). A
+	// diferencia de AggDelta (last - first), suma solo los avances.
+	AggIncrease Agg = "increase"
 )
 
-// Valid reporta si a es uno de los 8 aggs soportados.
+// Valid reporta si a es uno de los 9 aggs soportados.
 func (a Agg) Valid() bool {
 	switch a {
-	case AggAvg, AggSum, AggMin, AggMax, AggLast, AggCount, AggDelta, AggRaw:
+	case AggAvg, AggSum, AggMin, AggMax, AggLast, AggCount, AggDelta, AggRaw, AggIncrease:
 		return true
 	}
 	return false

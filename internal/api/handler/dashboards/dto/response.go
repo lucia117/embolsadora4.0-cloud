@@ -7,10 +7,11 @@ import (
 )
 
 type MetricResultDTO struct {
-	AasPath     string  `json:"aasPath"`
-	Agg         string  `json:"agg"`
-	Value       float64 `json:"value"`
-	SampleCount int64   `json:"sampleCount"`
+	AasPath string `json:"aasPath"`
+	Agg     string `json:"agg"`
+	// Value es un numero, o un booleano si agg es "last" y la variable lo es.
+	Value       any   `json:"value"`
+	SampleCount int64 `json:"sampleCount"`
 }
 
 type SeriesPointDTO struct {

@@ -409,3 +409,84 @@ func TestRaw_AppliesValueEqualsFilter(t *testing.T) {
 		}
 	}
 }
+
+// Operativos/Pesada/estado es booleano: last debe devolverlo, no descartarlo.
+func TestScalar_LastReturnsBoolean(t *testing.T) {
+	db := mustConnect(t)
+	repo := New(db, 5*time.Second)
+	tenantID := "tenant-last-bool"
+	now := time.Now().UTC()
+
+	cleanTenant(t, db, tenantID)
+	seedMeasurement(t, db, tenantID, "M1", "estado", now.Add(-3*time.Minute), true)
+	seedMeasurement(t, db, tenantID, "M1", "estado", now.Add(-2*time.Minute), false)
+	seedMeasurement(t, db, tenantID, "M1", "estado", now.Add(-1*time.Minute), "basura")
+
+	result, dataAsOf, err := repo.Scalar(context.Background(), tenantID, "M1", now.Add(-time.Hour), now, domain.MetricSpec{AasPath: "estado", Agg: domain.AggLast}, nil)
+	require.NoError(t, err)
+	require.NotNil(t, dataAsOf)
+	require.Equal(t, false, result.Value)
+	require.Equal(t, int64(2), result.SampleCount, "el string se descarta")
+}
+
+func TestScalar_LastNormalizesNumbersToFloat64(t *testing.T) {
+	db := mustConnect(t)
+	repo := New(db, 5*time.Second)
+	tenantID := "tenant-last-num"
+	now := time.Now().UTC()
+
+	for _, v := range []any{int32(7), int64(7), 7.0} {
+		cleanTenant(t, db, tenantID)
+		seedMeasurement(t, db, tenantID, "M1", "horas", now.Add(-time.Minute), v)
+		result, _, err := repo.Scalar(context.Background(), tenantID, "M1", now.Add(-time.Hour), now, domain.MetricSpec{AasPath: "horas", Agg: domain.AggLast}, nil)
+		require.NoError(t, err)
+		require.Equal(t, 7.0, result.Value, "%T", v)
+	}
+}
+
+func TestScalar_Increase(t *testing.T) {
+	db := mustConnect(t)
+	repo := New(db, 5*time.Second)
+	tenantID := "tenant-increase"
+	now := time.Now().UTC()
+
+	tests := []struct {
+		name    string
+		values  []any
+		want    float64
+		samples int64
+	}{
+		{"muestras repetidas no suman", []any{10, 10, 10, 11, 11, 12}, 2, 6},
+		{"reinicio de lote", []any{98, 99, 100, 1, 2, 3}, 5, 6},
+		{"reinicio a cero", []any{99, 100, 0, 1}, 2, 4},
+		{"una sola muestra es la base", []any{57}, 0, 1},
+		{"descarta no numericos", []any{1, "x", 2}, 1, 2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cleanTenant(t, db, tenantID)
+			// Se siembra del mas nuevo al mas viejo: el calculo debe ordenar por ts.
+			for i := len(tt.values) - 1; i >= 0; i-- {
+				seedMeasurement(t, db, tenantID, "M1", "bolsas", now.Add(time.Duration(i-len(tt.values))*time.Second), tt.values[i])
+			}
+			result, dataAsOf, err := repo.Scalar(context.Background(), tenantID, "M1", now.Add(-time.Hour), now, domain.MetricSpec{AasPath: "bolsas", Agg: domain.AggIncrease}, nil)
+			require.NoError(t, err)
+			require.NotNil(t, dataAsOf)
+			require.Equal(t, tt.want, result.Value)
+			require.Equal(t, tt.samples, result.SampleCount)
+		})
+	}
+}
+
+func TestScalar_EmptyWindowReturnsZeroNotNull(t *testing.T) {
+	db := mustConnect(t)
+	repo := New(db, 5*time.Second)
+	now := time.Now().UTC()
+
+	for _, agg := range []domain.Agg{domain.AggLast, domain.AggIncrease} {
+		result, dataAsOf, err := repo.Scalar(context.Background(), "tenant-vacio", "M1", now.Add(-time.Hour), now, domain.MetricSpec{AasPath: "x", Agg: agg}, nil)
+		require.NoError(t, err)
+		require.Nil(t, dataAsOf)
+		require.Equal(t, 0.0, result.Value)
+	}
+}
