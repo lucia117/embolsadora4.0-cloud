@@ -1,6 +1,6 @@
 # Database Migrations
 
-Este directorio contiene las migraciones de base de datos del proyecto. Tras la consolidación de mayo 2026 (ver [`CLOUD-ADR-014`](../docs/adr/CLOUD-ADR-014-consolidar-migraciones.md)) el historial fue colapsado a dos migraciones (`000001`, `000002`); las que siguen (`000003`–`000015`) se agregaron después, incrementalmente.
+Este directorio contiene las migraciones de base de datos del proyecto. Tras la consolidación de mayo 2026 (ver [`CLOUD-ADR-014`](../docs/adr/CLOUD-ADR-014-consolidar-migraciones.md)) el historial fue colapsado a dos migraciones (`000001`, `000002`); las que siguen (`000003`–`000016`) se agregaron después, incrementalmente.
 
 ## Requisitos
 
@@ -34,6 +34,7 @@ sudo mv migrate /usr/local/bin/
 | 13 | `000013_edge_devices_create_permission` | Agrega `perm_edge_devices_create` (gatea solo el alta de edge devices; `perm_edge_devices_manage` queda para editar/habilitar/deshabilitar) y resiembra las claves `perm_edge_devices_*` de los roles de sistema. |
 | 14 | `000014_edge_device_api_keys` | Tabla de API keys de edge devices: el cloud resuelve tenant y device desde `X-Api-Key` en la ingesta. Solo guarda `sha256(secreto)`; permite varias keys activas por device para rotar. |
 | 15 | `000015_metrics_view_permission` | Agrega `perm_metrics_view` (Dashboard Metrics Query API) y lo asigna a los roles que ya tenían `perm_dashboard` o `perm_analytics`. |
+| 16 | `000016_grant_logs_view_to_cliente_admin` | Agrega `perm_logs_view` a `cliente_admin`, para que el administrador de un tenant cliente vea los logs de su propio tenant. Sin riesgo de orden de deploy: si el binario nuevo sale antes, `cliente_admin` sigue sin ver los logs hasta que se aplique. |
 
 ## Comandos
 
