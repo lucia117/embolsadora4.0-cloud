@@ -118,8 +118,8 @@ func TestRun_AppliesAndIsIdempotent(t *testing.T) {
 		t.Fatalf("expected translated perm_dashboard, got name=%q description=%q", permName, permDescription)
 	}
 
-	// Conjuntos leídos de la DB migrada a version 15 (000011 fine-grained users +
-	// 000013 reseed edge + 000015 perm_metrics_view). La comparación de abajo es
+	// Conjuntos leídos de la DB migrada a version 16 (000011 fine-grained users +
+	// 000013 reseed edge + 000015 perm_metrics_view + 000016 logs para cliente_admin). La comparación de abajo es
 	// order-independent (ordena copias de ambos lados), así que el orden en que
 	// las migraciones hacen `permissions - k || [...]` no importa — solo el
 	// conjunto de claves.
@@ -156,12 +156,13 @@ func TestRun_AppliesAndIsIdempotent(t *testing.T) {
 			"perm_metrics_view",
 		},
 		// cliente_admin: conjunto limpio que dejan 000011 (users fine-grained) +
-		// 000013 (reseed edge) + 000015 (perm_metrics_view, tiene perm_dashboard).
+		// 000013 (reseed edge) + 000015 (perm_metrics_view, tiene perm_dashboard) +
+		// 000016 (perm_logs_view).
 		"cliente_admin": {
 			"perm_dashboard", "perm_alerts", "perm_reports_view",
 			"perm_users_view", "perm_users_manage",
 			"perm_edge_devices_view", "perm_edge_devices_check", "perm_edge_devices_manage",
-			"perm_metrics_view",
+			"perm_metrics_view", "perm_logs_view",
 		},
 		"cliente_operario": {
 			"perm_dashboard", "perm_edge_devices_view", "perm_edge_devices_check",

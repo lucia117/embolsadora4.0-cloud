@@ -882,6 +882,7 @@ paths:
     get:
       tags: [Logs]
       summary: Listar logs del tenant con filtros y paginación por cursor
+      description: Requiere `perm_logs_view`.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: event_type, in: query, schema: { type: string, enum: [alarm_triggered, alarm_resolved, device_connected, device_disconnected, device_state_changed, user_action, system] } }
@@ -904,6 +905,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Envelope' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
 
   ########################
   # Logs — Export
@@ -912,6 +914,7 @@ paths:
     get:
       tags: [Logs]
       summary: Exportar logs filtrados (máx 50.000)
+      description: Requiere `perm_logs_view`.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: event_type, in: query, schema: { type: string } }
@@ -933,6 +936,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/Envelope' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
 
   ########################
   # Logs — Stream SSE
@@ -941,6 +945,7 @@ paths:
     get:
       tags: [Logs]
       summary: Streaming SSE de nuevos eventos en tiempo real
+      description: Requiere `perm_logs_view`.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: event_type, in: query, schema: { type: string } }
@@ -952,6 +957,7 @@ paths:
             text/event-stream:
               schema: { type: string }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
 
   ########################
   # Logs — Retention
@@ -960,6 +966,7 @@ paths:
     get:
       tags: [Retention]
       summary: Obtener política de retención del tenant
+      description: Requiere `perm_logs_view`.
       security: [{ bearerAuth: [] }]
       responses:
         '200':
@@ -968,9 +975,10 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/RetentionResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
     patch:
       tags: [Retention]
-      summary: Actualizar política de retención (requiere logs:admin)
+      summary: Actualizar política de retención (requiere perm_logs_admin)
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -994,6 +1002,7 @@ paths:
     get:
       tags: [Logs]
       summary: Obtener log por ID
+      description: Requiere `perm_logs_view`.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
@@ -1004,6 +1013,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/LogEntry' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
   ########################
@@ -1013,6 +1023,7 @@ paths:
     get:
       tags: [Logs]
       summary: Obtener ventana de logs alrededor de un evento
+      description: Requiere `perm_logs_view`.
       security: [{ bearerAuth: [] }]
       parameters:
         - { name: id,       in: path,  required: true, schema: { type: string, format: uuid } }
@@ -1024,6 +1035,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/LogContextResponse' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
 
   ##############################################
