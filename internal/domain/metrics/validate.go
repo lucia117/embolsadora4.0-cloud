@@ -69,8 +69,8 @@ func Validate(q MetricQuery, from, to time.Time, limits Limits) (Mode, error) {
 		if q.Bucket != "" || len(q.Metrics) != 1 {
 			return "", newValidationError(CodeGroupByConflict, "groupBy requiere exactamente 1 metrica y no admite bucket")
 		}
-		if agg := q.Metrics[0].Agg; agg == AggLast || agg == AggDelta {
-			return "", newValidationError(CodeInvalidParams, "agg no soportado en modo agrupado: last/delta")
+		if agg := q.Metrics[0].Agg; agg == AggLast || agg == AggDelta || agg == AggIncrease {
+			return "", newValidationError(CodeInvalidParams, "agg no soportado en modo agrupado: last/delta/increase")
 		}
 		return ModeGrouped, nil
 	case q.Bucket != "":
@@ -78,8 +78,8 @@ func Validate(q MetricQuery, from, to time.Time, limits Limits) (Mode, error) {
 			return "", err
 		}
 		for _, m := range q.Metrics {
-			if m.Agg == AggLast || m.Agg == AggDelta {
-				return "", newValidationError(CodeInvalidParams, "agg no soportado en modo serie: last/delta")
+			if m.Agg == AggLast || m.Agg == AggDelta || m.Agg == AggIncrease {
+				return "", newValidationError(CodeInvalidParams, "agg no soportado en modo serie: last/delta/increase")
 			}
 		}
 		return ModeSeries, nil

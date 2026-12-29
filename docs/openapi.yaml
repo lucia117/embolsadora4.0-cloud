@@ -2803,7 +2803,7 @@ components:
       type: object
       properties:
         aasPath: { type: string }
-        agg: { type: string, enum: [avg, sum, min, max, last, count, delta, raw] }
+        agg: { type: string, enum: [avg, sum, min, max, last, count, delta, increase, raw], description: "`count` cuenta mediciones recibidas, no unidades producidas. `delta` es último − primero. `increase` es cuánto avanzó un contador, tolerando reinicios a cero; solo en modo scalar, como `last` y `delta`." }
       required: [aasPath, agg]
 
     MetricsQueryRequest:
@@ -2839,7 +2839,11 @@ components:
       properties:
         aasPath: { type: string }
         agg: { type: string }
-        value: { type: number }
+        value:
+          description: "Número; con agg `last` puede ser booleano si la variable lo es."
+          oneOf:
+            - { type: number }
+            - { type: boolean }
         sampleCount: { type: integer }
       required: [aasPath, agg, value, sampleCount]
 

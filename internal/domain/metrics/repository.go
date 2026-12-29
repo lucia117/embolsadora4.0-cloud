@@ -6,9 +6,12 @@ import (
 )
 
 type MetricResult struct {
-	AasPath     string
-	Agg         Agg
-	Value       float64
+	AasPath string
+	Agg     Agg
+	// Value es float64 para todos los aggs salvo AggLast, que tambien puede
+	// ser bool: el ultimo valor de una variable de estado (p. ej.
+	// Operativos/Pesada/estado) se devuelve tal como llego.
+	Value       any
 	SampleCount int64
 }
 
@@ -60,7 +63,7 @@ type QueryResult struct {
 // el concepto de "query completa" — ese fan-out multi-metrica lo hace
 // app/dashboards.Service con errgroup.
 type Repository interface {
-	// Scalar resuelve avg/sum/min/max/last/delta/count sin bucketizar.
+	// Scalar resuelve avg/sum/min/max/last/delta/increase/count sin bucketizar.
 	Scalar(ctx context.Context, tenantID, machineID string, from, to time.Time, spec MetricSpec, filter *ValueFilter) (MetricResult, *time.Time, error)
 
 	// Series resuelve la misma familia de aggs que Scalar, bucketizada.
