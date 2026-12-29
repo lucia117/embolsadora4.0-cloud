@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -67,12 +68,31 @@ func wrapTimeoutErr(err error) error {
 	return err
 }
 
-func isNumberMatch(negate bool) bson.D {
-	expr := bson.D{{Key: "$isNumber", Value: "$payload.value"}}
+// aggregableExpr es la condicion que debe cumplir payload.value para entrar en
+// el calculo de agg. AggLast no opera sobre el valor, solo lo devuelve, asi que
+// ademas de numeros acepta booleanos (variables de estado).
+func aggregableExpr(agg domain.Agg) bson.D {
+	isNumber := bson.D{{Key: "$isNumber", Value: "$payload.value"}}
+	if agg != domain.AggLast {
+		return isNumber
+	}
+	isBool := bson.D{{Key: "$eq", Value: bson.A{bson.D{{Key: "$type", Value: "$payload.value"}}, "bool"}}}
+	return bson.D{{Key: "$or", Value: bson.A{isNumber, isBool}}}
+}
+
+func aggregableMatch(agg domain.Agg, negate bool) bson.D {
+	expr := aggregableExpr(agg)
 	if negate {
-		return bson.D{{Key: "$match", Value: bson.D{{Key: "$expr", Value: bson.D{{Key: "$not", Value: bson.A{expr}}}}}}}
+		expr = bson.D{{Key: "$not", Value: bson.A{expr}}}
 	}
 	return bson.D{{Key: "$match", Value: bson.D{{Key: "$expr", Value: expr}}}}
+}
+
+// emptyResult es el resultado de una ventana sin muestras: value 0 (no null,
+// que romperia el contrato) y dataAsOf nil, que es lo que distingue "sin
+// datos" de un cero real.
+func emptyResult(spec domain.MetricSpec) domain.MetricResult {
+	return domain.MetricResult{AasPath: spec.AasPath, Agg: spec.Agg, Value: 0.0}
 }
 
 func numericAccumulator(agg domain.Agg) (string, bool) {
@@ -89,7 +109,7 @@ func numericAccumulator(agg domain.Agg) (string, bool) {
 	return "", false
 }
 
-// Scalar resuelve avg/sum/min/max/last/delta/count sin bucketizar.
+// Scalar resuelve avg/sum/min/max/last/delta/increase/count sin bucketizar.
 func (r *Repository) Scalar(ctx context.Context, tenantID, machineID string, from, to time.Time, spec domain.MetricSpec, filter *domain.ValueFilter) (domain.MetricResult, *time.Time, error) {
 	ctx, cancel := context.WithTimeout(ctx, r.maxTime)
 	defer cancel()
@@ -101,6 +121,8 @@ func (r *Repository) Scalar(ctx context.Context, tenantID, machineID string, fro
 		return r.scalarLast(ctx, tenantID, machineID, from, to, spec, filter)
 	case domain.AggDelta:
 		return r.scalarDelta(ctx, tenantID, machineID, from, to, spec, filter)
+	case domain.AggIncrease:
+		return r.scalarIncrease(ctx, tenantID, machineID, from, to, spec, filter)
 	case domain.AggCount:
 		return r.scalarCount(ctx, tenantID, machineID, from, to, spec, filter)
 	}
@@ -121,7 +143,7 @@ func (r *Repository) scalarNumeric(ctx context.Context, tenantID, machineID stri
 
 	pipeline := mongodriver.Pipeline{
 		applyValueFilter(baseMatch(tenantID, machineID, from, to, spec.AasPath), filter),
-		isNumberMatch(false),
+		aggregableMatch(spec.Agg, false),
 		bson.D{{Key: "$group", Value: bson.D{
 			{Key: "_id", Value: nil},
 			{Key: "value", Value: bson.D{{Key: accumulator, Value: "$payload.value"}}},
@@ -150,7 +172,7 @@ func (r *Repository) scalarNumeric(ctx context.Context, tenantID, machineID stri
 	r.reportNonNumericDiscards(ctx, tenantID, machineID, from, to, spec, filter)
 
 	if len(results) == 0 {
-		return domain.MetricResult{AasPath: spec.AasPath, Agg: spec.Agg}, nil, nil
+		return emptyResult(spec), nil, nil
 	}
 	g := results[0]
 	dataAsOf := g.DataAsOf
@@ -173,7 +195,7 @@ func (r *Repository) scalarNumeric(ctx context.Context, tenantID, machineID stri
 func (r *Repository) reportNonNumericDiscards(ctx context.Context, tenantID, machineID string, from, to time.Time, spec domain.MetricSpec, filter *domain.ValueFilter) {
 	pipeline := mongodriver.Pipeline{
 		applyValueFilter(baseMatch(tenantID, machineID, from, to, spec.AasPath), filter),
-		isNumberMatch(true),
+		aggregableMatch(spec.Agg, true),
 		bson.D{{Key: "$count", Value: "count"}},
 	}
 	cur, err := r.coll.Aggregate(ctx, pipeline)
@@ -195,7 +217,7 @@ func (r *Repository) reportNonNumericDiscards(ctx context.Context, tenantID, mac
 func (r *Repository) scalarLast(ctx context.Context, tenantID, machineID string, from, to time.Time, spec domain.MetricSpec, filter *domain.ValueFilter) (domain.MetricResult, *time.Time, error) {
 	pipeline := mongodriver.Pipeline{
 		applyValueFilter(baseMatch(tenantID, machineID, from, to, spec.AasPath), filter),
-		isNumberMatch(false),
+		aggregableMatch(spec.Agg, false),
 		bson.D{{Key: "$sort", Value: bson.D{{Key: "ts", Value: 1}}}},
 		bson.D{{Key: "$group", Value: bson.D{
 			{Key: "_id", Value: nil},
@@ -209,23 +231,53 @@ func (r *Repository) scalarLast(ctx context.Context, tenantID, machineID string,
 		return domain.MetricResult{}, nil, wrapTimeoutErr(err)
 	}
 	defer cur.Close(ctx)
-	var results []numericGroupResult
+	var results []struct {
+		Value       any       `bson:"value"`
+		SampleCount int64     `bson:"sampleCount"`
+		DataAsOf    time.Time `bson:"dataAsOf"`
+	}
 	if err := cur.All(ctx, &results); err != nil {
 		return domain.MetricResult{}, nil, wrapTimeoutErr(err)
 	}
 	r.reportNonNumericDiscards(ctx, tenantID, machineID, from, to, spec, filter)
 	if len(results) == 0 {
-		return domain.MetricResult{AasPath: spec.AasPath, Agg: spec.Agg}, nil, nil
+		return emptyResult(spec), nil, nil
 	}
 	g := results[0]
+	value, err := lastValue(g.Value)
+	if err != nil {
+		return domain.MetricResult{}, nil, err
+	}
 	dataAsOf := g.DataAsOf
-	return domain.MetricResult{AasPath: spec.AasPath, Agg: spec.Agg, Value: g.Value, SampleCount: g.SampleCount}, &dataAsOf, nil
+	return domain.MetricResult{AasPath: spec.AasPath, Agg: spec.Agg, Value: value, SampleCount: g.SampleCount}, &dataAsOf, nil
+}
+
+// lastValue normaliza lo que devuelve $last a los dos tipos que promete
+// domain.MetricResult: bool, o float64 para cualquier numerico de BSON.
+func lastValue(v any) (any, error) {
+	switch n := v.(type) {
+	case bool:
+		return n, nil
+	case float64:
+		return n, nil
+	case int32:
+		return float64(n), nil
+	case int64:
+		return float64(n), nil
+	case bson.Decimal128:
+		f, err := strconv.ParseFloat(n.String(), 64)
+		if err != nil {
+			return nil, fmt.Errorf("payload.value decimal no representable: %w", err)
+		}
+		return f, nil
+	}
+	return nil, fmt.Errorf("tipo de payload.value no soportado por last: %T", v)
 }
 
 func (r *Repository) scalarDelta(ctx context.Context, tenantID, machineID string, from, to time.Time, spec domain.MetricSpec, filter *domain.ValueFilter) (domain.MetricResult, *time.Time, error) {
 	pipeline := mongodriver.Pipeline{
 		applyValueFilter(baseMatch(tenantID, machineID, from, to, spec.AasPath), filter),
-		isNumberMatch(false),
+		aggregableMatch(spec.Agg, false),
 		bson.D{{Key: "$sort", Value: bson.D{{Key: "ts", Value: 1}}}},
 		bson.D{{Key: "$group", Value: bson.D{
 			{Key: "_id", Value: nil},
@@ -251,13 +303,60 @@ func (r *Repository) scalarDelta(ctx context.Context, tenantID, machineID string
 	}
 	r.reportNonNumericDiscards(ctx, tenantID, machineID, from, to, spec, filter)
 	if len(results) == 0 {
-		return domain.MetricResult{AasPath: spec.AasPath, Agg: spec.Agg}, nil, nil
+		return emptyResult(spec), nil, nil
 	}
 	g := results[0]
 	dataAsOf := g.DataAsOf
 	// La resta se hace aca, no en el pipeline (spec, seccion "Traduccion a
 	// pipeline de Mongo"): delta = last - first.
 	return domain.MetricResult{AasPath: spec.AasPath, Agg: spec.Agg, Value: g.Last - g.First, SampleCount: g.SampleCount}, &dataAsOf, nil
+}
+
+// scalarIncrease suma cuanto avanzo un contador entre muestras consecutivas.
+// Si una muestra es menor que la anterior, el contador se reinicio: lo contado
+// desde entonces es el valor nuevo, no la diferencia (que daria negativa). La
+// primera muestra es la base y no suma: lo acumulado antes de `from` no es de
+// esta ventana. Limite conocido: lo contado entre la ultima muestra previa al
+// reinicio y el reinicio mismo no se puede ver.
+func (r *Repository) scalarIncrease(ctx context.Context, tenantID, machineID string, from, to time.Time, spec domain.MetricSpec, filter *domain.ValueFilter) (domain.MetricResult, *time.Time, error) {
+	step := bson.D{{Key: "$switch", Value: bson.D{
+		{Key: "branches", Value: bson.A{
+			bson.D{{Key: "case", Value: bson.D{{Key: "$eq", Value: bson.A{"$prev", nil}}}}, {Key: "then", Value: 0}},
+			bson.D{{Key: "case", Value: bson.D{{Key: "$gte", Value: bson.A{"$value", "$prev"}}}}, {Key: "then", Value: bson.D{{Key: "$subtract", Value: bson.A{"$value", "$prev"}}}}},
+		}},
+		{Key: "default", Value: bson.D{{Key: "$max", Value: bson.A{"$value", 0}}}},
+	}}}
+	pipeline := mongodriver.Pipeline{
+		applyValueFilter(baseMatch(tenantID, machineID, from, to, spec.AasPath), filter),
+		aggregableMatch(spec.Agg, false),
+		bson.D{{Key: "$project", Value: bson.D{{Key: "_id", Value: 0}, {Key: "ts", Value: 1}, {Key: "value", Value: "$payload.value"}}}},
+		bson.D{{Key: "$setWindowFields", Value: bson.D{
+			{Key: "sortBy", Value: bson.D{{Key: "ts", Value: 1}}},
+			{Key: "output", Value: bson.D{{Key: "prev", Value: bson.D{{Key: "$shift", Value: bson.D{{Key: "output", Value: "$value"}, {Key: "by", Value: -1}}}}}}},
+		}}},
+		bson.D{{Key: "$group", Value: bson.D{
+			{Key: "_id", Value: nil},
+			{Key: "value", Value: bson.D{{Key: "$sum", Value: step}}},
+			{Key: "sampleCount", Value: bson.D{{Key: "$sum", Value: 1}}},
+			{Key: "dataAsOf", Value: bson.D{{Key: "$max", Value: "$ts"}}},
+		}}},
+	}
+	cur, err := r.coll.Aggregate(ctx, pipeline)
+	if err != nil {
+		return domain.MetricResult{}, nil, wrapTimeoutErr(err)
+	}
+	defer cur.Close(ctx)
+	var results []numericGroupResult
+	if err := cur.All(ctx, &results); err != nil {
+		return domain.MetricResult{}, nil, wrapTimeoutErr(err)
+	}
+	r.reportNonNumericDiscards(ctx, tenantID, machineID, from, to, spec, filter)
+	if len(results) == 0 {
+		return emptyResult(spec), nil, nil
+	}
+	g := results[0]
+	dataAsOf := g.DataAsOf
+	return domain.MetricResult{AasPath: spec.AasPath, Agg: spec.Agg, Value: g.Value, SampleCount: g.SampleCount}, &dataAsOf, nil
 }
 
 func (r *Repository) scalarCount(ctx context.Context, tenantID, machineID string, from, to time.Time, spec domain.MetricSpec, filter *domain.ValueFilter) (domain.MetricResult, *time.Time, error) {
@@ -282,7 +381,7 @@ func (r *Repository) scalarCount(ctx context.Context, tenantID, machineID string
 		return domain.MetricResult{}, nil, wrapTimeoutErr(err)
 	}
 	if len(results) == 0 {
-		return domain.MetricResult{AasPath: spec.AasPath, Agg: spec.Agg}, nil, nil
+		return emptyResult(spec), nil, nil
 	}
 	g := results[0]
 	dataAsOf := g.DataAsOf
@@ -350,7 +449,7 @@ func (r *Repository) Series(ctx context.Context, tenantID, machineID string, fro
 		}}}
 		pipeline := mongodriver.Pipeline{
 			applyValueFilter(baseMatch(tenantID, machineID, from, to, spec.AasPath), filter),
-			isNumberMatch(false),
+			aggregableMatch(spec.Agg, false),
 			groupStage,
 		}
 		// La telemetria corre DESPUES del pipeline principal, no antes: ambos
@@ -527,12 +626,12 @@ func (r *Repository) Grouped(ctx context.Context, tenantID, machineID string, fr
 		if !ok {
 			return nil, nil, fmt.Errorf("agg no soportado en modo agrupado: %s", spec.Agg)
 		}
-		// A diferencia de Scalar/Series, este isNumberMatch faltaba: sin el,
+		// A diferencia de Scalar/Series, este filtro faltaba: sin el,
 		// un payload.value no numerico entra al acumulador de avg/sum/min/max
 		// -- BSON ordena string > cualquier numero, asi que $max/$min puede
 		// devolver un string y romper el decode a float64, o inflar
 		// sampleCount en avg/sum.
-		pipeline = append(pipeline, isNumberMatch(false))
+		pipeline = append(pipeline, aggregableMatch(spec.Agg, false))
 		groupStage = bson.D{{Key: "$group", Value: bson.D{
 			{Key: "_id", Value: fieldRef},
 			{Key: "value", Value: bson.D{{Key: accumulator, Value: "$payload.value"}}},

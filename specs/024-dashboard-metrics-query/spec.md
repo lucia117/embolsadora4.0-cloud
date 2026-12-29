@@ -12,7 +12,7 @@ issues: [97]
 prs: [78]
 adrs: [CLOUD-ADR-017]
 traducido: 2026-09-29
-last_reviewed: 2026-09-29
+last_reviewed: 2026-12-29
 ---
 
 # 024 — Dashboard Metrics Query API
@@ -87,7 +87,8 @@ del Edge es consultable el mismo día, sin tocar el backend.
 
 - **RF-004** `origen: original` (design, Request) — El request DEBE llevar `machineId`
   (obligatorio) y `metrics` (1 a `DASHBOARDS_METRICS_MAX_SPECS`, 10 por defecto), cada uno
-  con `aasPath` y `agg` en `{avg, sum, min, max, last, count, delta, raw}`. Opcionales:
+  con `aasPath` y `agg` en `{avg, sum, min, max, last, count, delta, increase, raw}`
+  (`increase` se agregó el 2026-12-29, ver RF-008). Opcionales:
   `bucket` en `{1m, 5m, 15m, 1h, 6h, 1d}`, `groupBy`, `filter.valueEquals` y `maxPoints`.
   → `internal/domain/metrics/metrics.go`, `validate.go`.
 - **RF-005** `origen: original` (design, C2) — La ventana temporal DEBE pedirse con
@@ -108,7 +109,10 @@ del Edge es consultable el mismo día, sin tocar el backend.
   numéricas (`avg`, `sum`, `min`, `max`, `delta`) DEBEN descartar los valores no numéricos
   de `payload.value` sin fallar la consulta, y contar cada descarte en
   `dashboard_metrics_non_numeric_discarded_total` (Fork 2). `delta` es `last − first` y
-  solo tiene sentido para métricas monotónicas (Fork 5).
+  solo tiene sentido para métricas monotónicas (Fork 5). Enmienda del 2026-12-29: para
+  contadores que se reinician (`cantidadPesadas` vuelve a empezar en cada lote) está
+  `increase`, que suma los avances entre muestras consecutivas y toma cada baja como un
+  reinicio. `last` no opera sobre el valor: devuelve números y booleanos, y descarta el resto.
   → `internal/repo/mongo/metrics/repository.go` (`reportNonNumericDiscards`).
 - **RF-009** `origen: original` (design, Arquitectura) — Una consulta multi-métrica DEBE
   resolverse con un pipeline por `MetricSpec`, en paralelo.
@@ -227,8 +231,9 @@ La decisión de guardar las mediciones en MongoDB está en
   (UTC−3) (C1).
 - **Valores no escalares** en `payload.value`: se descartan y se cuentan, pero no se
   corrigen en origen (Fork 2).
-- **`delta` sobre contadores que se reinician** da resultados erróneos; no hay detección
-  de reinicios (Fork 5).
+- **`delta` sobre contadores que se reinician** da resultados erróneos (Fork 5): para esos
+  se usa `increase`. Lo contado entre la última muestra previa a un reinicio y el reinicio
+  mismo no se puede ver, así que `increase` puede quedar por debajo del total real.
 - **Modelo de refresco de v2** (polling a nivel dashboard o SSE): pendiente de medir la
   cadencia real del Edge en producción. `dataAsOf` es el gancho previsto.
 - **Dos convenciones de respuesta en la API** (RF-014 frente a 016).
