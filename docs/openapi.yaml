@@ -401,6 +401,10 @@ paths:
     delete:
       tags: [Users]
       summary: Eliminar usuario — soft delete (admin only)
+      description: >
+        Revoca las membresías del usuario en el tenant y elimina su cuenta, que deja de
+        ser aceptada desde el pedido siguiente. Si la cuenta todavía pertenece a otro
+        tenant no se elimina: solo pierde el acceso a este.
       security: [{ bearerAuth: [] }]
       parameters:
         - name: userId
@@ -417,6 +421,13 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: >
+            `CANNOT_DELETE_SELF` (el usuario intenta eliminarse a sí mismo) o
+            `LAST_TENANT_ADMIN` (es el único administrador activo del tenant).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
 
   /api/v1/users/{userId}/status:
     patch:
@@ -469,6 +480,11 @@ paths:
           description: >
             `USER_NOT_FOUND` o `NO_ACTIVE_ASSIGNMENT` (el usuario no tiene una membresía
             activa en el tenant).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorResponse' }
+        '409':
+          description: '`LAST_TENANT_ADMIN`: es el único administrador activo del tenant.'
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorResponse' }
@@ -631,6 +647,7 @@ paths:
             Sin `perm_users_manage`, rol no asignable en el tenant, o la asignación es del
             propio usuario (nadie cambia su propio rol).
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Es la asignación del único administrador activo del tenant }
     delete:
       tags: [UserRoles]
       summary: Revocar asignación de rol (soft delete — status revoked)
@@ -654,6 +671,7 @@ paths:
                           status: { type: string, enum: [revoked] }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Es la asignación del único administrador activo del tenant }
 
   /api/v1/machines:
     get:
@@ -2256,6 +2274,12 @@ components:
         lastName: { type: string, maxLength: 100 }
         email: { type: string, format: email, maxLength: 254 }
         role: { type: string, enum: [admin, user] }
+        status:
+          type: string
+          enum: [active, suspended, inactive]
+          description: >
+            Estado de la membresía en el tenant. Solo viene en los listados, en la
+            consulta por ID y al cambiar el estado.
         image: { type: string, nullable: true }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }

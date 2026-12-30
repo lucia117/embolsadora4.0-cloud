@@ -46,7 +46,9 @@ type Repository interface {
 	// Returns ErrNotFound if user doesn't exist or is soft-deleted
 	Update(ctx context.Context, user *users.User) (*users.User, error)
 
-	// Delete performs soft delete: sets deleted_at timestamp
-	// Returns ErrNotFound if user doesn't exist
+	// Delete revokes the user's memberships in the tenant and soft-deletes the
+	// account (deleted_at) unless it still belongs to another tenant.
+	// Returns ErrNotFound if user doesn't exist, domain.ErrLastTenantAdmin if it is
+	// the tenant's only active administrator.
 	Delete(ctx context.Context, tenantID, userID string) error
 }

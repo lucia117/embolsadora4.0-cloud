@@ -18,12 +18,14 @@ type PaginationMeta struct {
 
 // UserResponse represents a user in API responses
 type UserResponse struct {
-	ID        string     `json:"id"`
-	FirstName string     `json:"firstName"`
-	LastName  string     `json:"lastName"`
-	Email     string     `json:"email"`
-	Role      string     `json:"role"`
-	TenantID  string     `json:"tenantId"`
+	ID        string `json:"id"`
+	FirstName string `json:"firstName"`
+	LastName  string `json:"lastName"`
+	Email     string `json:"email"`
+	Role      string `json:"role"`
+	TenantID  string `json:"tenantId"`
+	// Status es el estado de la membresía: active, suspended o inactive.
+	Status    string     `json:"status,omitempty"`
 	Image     *string    `json:"image"`
 	CreatedAt time.Time  `json:"createdAt"`
 	UpdatedAt time.Time  `json:"updatedAt"`

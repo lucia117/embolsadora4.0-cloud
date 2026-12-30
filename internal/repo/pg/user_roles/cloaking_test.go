@@ -198,6 +198,8 @@ func TestRevokeNoMutaAsignacionOculta(t *testing.T) {
 	require.Equal(t, "active", statusOf(t, pool, oculto.UTRID),
 		"la membresía del superadmin no puede quedar revocada por un caller que no la ve")
 
+	// Otro administrador: revocar o suspender al único devuelve ErrLastTenantAdmin.
+	seedMembership(t, pool, platformTenantUUID, "admin", "active")
 	res, err = repo.Revoke(ctx, oculto.UTRID, platformTenantUUID, true)
 	require.NoError(t, err)
 	require.NotNil(t, res)
@@ -236,6 +238,8 @@ func TestUpdateStatusNoMutaAsignacionOculta(t *testing.T) {
 		"misma respuesta que un usuario sin membresía activa")
 	require.Equal(t, "active", statusOf(t, pool, oculto.UTRID))
 
+	// Otro administrador: revocar o suspender al único devuelve ErrLastTenantAdmin.
+	seedMembership(t, pool, platformTenantUUID, "admin", "active")
 	_, err = repo.UpdateStatus(ctx, oculto.UserID, platformTenantUUID, domain.UserRoleStatusSuspended, true)
 	require.NoError(t, err)
 	require.Equal(t, "suspended", statusOf(t, pool, oculto.UTRID))

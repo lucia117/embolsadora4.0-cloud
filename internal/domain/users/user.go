@@ -14,6 +14,7 @@ type User struct {
 	LastName  string     // max 100 chars
 	Email     string     // unique per tenant, immutable
 	Role      string     // 'admin' or 'user'
+	Status    string     // estado de la membresía: active, suspended o inactive; vacío si no se consultó
 	Image     *string    // optional avatar URL
 	CreatedAt time.Time  // server-generated at creation
 	UpdatedAt time.Time  // server-generated, updated on any change

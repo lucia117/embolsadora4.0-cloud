@@ -249,7 +249,21 @@ func (r *userRoleRepository) Update(ctx context.Context, utr *domain.UserTenantR
 		}
 	}
 
-	updated, err := scanUTR(r.db.QueryRow(ctx, UpdateQuery, utr.RoleID, utr.ID, includeGlobal))
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	var guardErr error
+	if !isAdminRole(utr.RoleID) {
+		guardErr = guardAssignment(ctx, tx, utr.ID, utr.TenantID)
+		if guardErr != nil && !errors.Is(guardErr, domain.ErrLastTenantAdmin) {
+			return nil, guardErr
+		}
+	}
+
+	updated, err := scanUTR(tx.QueryRow(ctx, UpdateQuery, utr.RoleID, utr.ID, includeGlobal))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
@@ -267,15 +281,42 @@ func (r *userRoleRepository) Update(ctx context.Context, utr *domain.UserTenantR
 		}
 		return nil, err
 	}
+	if guardErr != nil {
+		return nil, guardErr
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
 	return updated, nil
 }
 
+// Revoke, Update y UpdateStatus evalúan la regla del último administrador antes de
+// mutar, pero la informan recién si la mutación encontró la fila. Al revés, un caller
+// que no puede ver la asignación recibiría «es el único administrador» en vez del 404
+// de siempre, y eso confirmaría que existe.
 func (r *userRoleRepository) Revoke(ctx context.Context, id uuid.UUID, tenantID uuid.UUID, includeGlobal bool) (*domain.UserTenantRole, error) {
-	revoked, err := scanUTR(r.db.QueryRow(ctx, RevokeQuery, id, tenantID, includeGlobal))
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+
+	guardErr := guardAssignment(ctx, tx, id, tenantID)
+	if guardErr != nil && !errors.Is(guardErr, domain.ErrLastTenantAdmin) {
+		return nil, guardErr
+	}
+
+	revoked, err := scanUTR(tx.QueryRow(ctx, RevokeQuery, id, tenantID, includeGlobal))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, nil
 		}
+		return nil, err
+	}
+	if guardErr != nil {
+		return nil, guardErr
+	}
+	if err := tx.Commit(ctx); err != nil {
 		return nil, err
 	}
 	return revoked, nil
@@ -410,22 +451,32 @@ func scanUTRDetailFromRow(rows pgx.Rows) (*domain.UserTenantRoleDetail, error) {
 // Only affects non-pending assignments (pending → active is handled by invitation flow).
 // Returns domain.ErrNoActiveAssignment directly if no non-pending row was updated.
 func (r *userRoleRepository) UpdateStatus(ctx context.Context, userID, tenantID uuid.UUID, status domain.UserRoleStatus, includeGlobal bool) (*domain.UserTenantRole, error) {
-	row := r.db.QueryRow(ctx, UpdateStatusQuery, string(status), userID, tenantID, includeGlobal)
+	tx, err := r.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
 
-	var utr domain.UserTenantRole
-	var roleID *string
-	var assignedBy *uuid.UUID
-	err := row.Scan(
-		&utr.ID, &utr.UserID, &utr.TenantID, &roleID, &utr.Status,
-		&assignedBy, &utr.AssignedAt, &utr.CreatedAt, &utr.UpdatedAt,
-	)
+	var guardErr error
+	if status != domain.UserRoleStatusActive {
+		guardErr = EnsureNotLastAdmin(ctx, tx, tenantID.String(), userID.String())
+		if guardErr != nil && !errors.Is(guardErr, domain.ErrLastTenantAdmin) {
+			return nil, guardErr
+		}
+	}
+
+	utr, err := scanUTR(tx.QueryRow(ctx, UpdateStatusQuery, string(status), userID, tenantID, includeGlobal))
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, domain.ErrNoActiveAssignment
 		}
 		return nil, err
 	}
-	utr.RoleID = roleID
-	utr.AssignedBy = assignedBy
-	return &utr, nil
+	if guardErr != nil {
+		return nil, guardErr
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return utr, nil
 }

@@ -29,7 +29,7 @@ func TestDeleteUserCrossTenantFalseDaNotFoundParaUsuarioDeOtroTenant(t *testing.
 	tenantB := seedTenant(t, pool)
 	userInB := seedUserInTenant(t, pool, tenantB)
 
-	err := svc.DeleteUser(ctx, tenantA, userInB, false, false)
+	err := svc.DeleteUser(ctx, tenantA, userInB, dummyCallerID, false, false)
 	require.Error(t, err, "sin crossTenant, un usuario de otro tenant debe seguir devolviendo 404")
 
 	var deletedAt *string
@@ -49,7 +49,7 @@ func TestDeleteUserCrossTenantTrueBorraUsuarioDeOtroTenant(t *testing.T) {
 	tenantB := seedTenant(t, pool)
 	userInB := seedUserInTenant(t, pool, tenantB)
 
-	err := svc.DeleteUser(ctx, tenantA, userInB, true, false)
+	err := svc.DeleteUser(ctx, tenantA, userInB, dummyCallerID, true, false)
 	require.NoError(t, err, "con crossTenant=true, un super_admin en tenantA debe poder borrar a un usuario de tenantB")
 
 	var deletedAt *string

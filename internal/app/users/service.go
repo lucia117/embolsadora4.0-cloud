@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -266,7 +267,15 @@ func (s *Service) UpdateUser(ctx context.Context, tenantID, userID string, cross
 // resuelto por el precheck), no contra el tenantID de la request: así
 // repo.Delete no necesita su propio parámetro crossTenant/escape hatch — ya
 // recibe el tenant correcto para el usuario que se está borrando.
-func (s *Service) DeleteUser(ctx context.Context, tenantID, userID string, crossTenant, includeGlobal bool) error {
+//
+// callerID es quien hace el pedido: nadie se elimina a sí mismo. La otra regla, no
+// dejar al tenant sin administrador, la aplica repo.Delete dentro de su transacción.
+func (s *Service) DeleteUser(ctx context.Context, tenantID, userID, callerID string, crossTenant, includeGlobal bool) error {
+	// EqualFold: el id llega de la URL y Postgres acepta un uuid en mayúsculas.
+	if strings.EqualFold(userID, callerID) {
+		return domainUsers.ErrCannotDeleteSelf
+	}
+
 	s.logger.Debug("deleting user", zap.String("tenant_id", tenantID), zap.String("user_id", userID))
 
 	current, err := s.repo.GetByID(ctx, tenantID, userID, crossTenant, includeGlobal)
@@ -282,6 +291,10 @@ func (s *Service) DeleteUser(ctx context.Context, tenantID, userID string, cross
 	if err := s.repo.Delete(ctx, current.TenantID, userID); err != nil {
 		if errors.Is(err, domainUsers.ErrNotFound) {
 			s.logger.Debug("user not found for deletion", zap.String("tenant_id", tenantID), zap.String("user_id", userID))
+			return err
+		}
+		if errors.Is(err, domain.ErrLastTenantAdmin) {
+			s.logger.Warn("rechazada la baja del último administrador", zap.String("tenant_id", current.TenantID), zap.String("user_id", userID))
 			return err
 		}
 		s.logger.Error("failed to delete user", zap.String("tenant_id", tenantID), zap.String("user_id", userID), zap.Error(err))
@@ -322,7 +335,7 @@ func (s *Service) ListPendingUsers(ctx context.Context, tenantID string, include
 // mutación usa ese tenant resuelto, no el de la request.
 func (s *Service) UpdateUserStatus(ctx context.Context, tenantID, userID, callerID, status string, crossTenant, includeGlobal bool) (*domainUsers.User, error) {
 	// Guard: admin cannot deactivate themselves
-	if userID == callerID {
+	if strings.EqualFold(userID, callerID) {
 		return nil, domainUsers.ErrCannotDeactivateSelf
 	}
 
@@ -366,6 +379,11 @@ func (s *Service) UpdateUserStatus(ctx context.Context, tenantID, userID, caller
 				zap.String("tenant_id", tenantID), zap.String("user_id", userID))
 			return nil, err
 		}
+		if errors.Is(err, domain.ErrLastTenantAdmin) {
+			s.logger.Warn("rechazada la suspensión del último administrador",
+				zap.String("tenant_id", current.TenantID), zap.String("user_id", userID))
+			return nil, err
+		}
 		s.logger.Error("failed to update user status",
 			zap.String("tenant_id", tenantID), zap.String("user_id", userID), zap.Error(err))
 		return nil, err
@@ -376,18 +394,9 @@ func (s *Service) UpdateUserStatus(ctx context.Context, tenantID, userID, caller
 		zap.String("user_id", userID),
 		zap.String("status", status))
 
-	// Return current (ya resuelto arriba) en vez de re-fetchear: domainUsers.User
-	// no tiene un campo Status (el estado vive únicamente en user_tenant_roles),
-	// así que un GetByID posterior no aportaría nada nuevo — y de hecho es
-	// activamente incorrecto acá. GetByID resuelve tenant_id/role vía un JOIN
-	// LATERAL que exige t.status = 'active' (ver postgres.go); tras suspender o
-	// revocar la UTR que acabamos de mutar, ese JOIN ya no la encuentra, y para
-	// un usuario sin users.tenant_id legado (el caso normal, ver comentario en
-	// postgres.go:32) GetByID devolvía ErrNotFound pese a que la mutación fue
-	// exitosa — un bug preexistente e independiente de este fix, no capturado
-	// hasta ahora porque no había un test de integración que ejercitara el
-	// round-trip completo de Service.UpdateUserStatus. Ninguno de los otros
-	// campos de current (nombre, email, rol, tenant) cambia con un status
-	// update, así que devolverlo es equivalente y evita el re-fetch roto.
+	// Se devuelve current en vez de volver a leerlo: ningún otro campo cambia con el
+	// estado, y GetByID no encuentra a un usuario recién revocado (solo resuelve
+	// membresías activas o suspendidas).
+	current.Status = status
 	return current, nil
 }

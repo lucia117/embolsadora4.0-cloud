@@ -67,6 +67,20 @@ func HandleError(c *gin.Context, err error) {
 			Status:  http.StatusBadRequest,
 		})
 
+	case errors.Is(err, domainUsers.ErrCannotDeleteSelf):
+		c.JSON(http.StatusConflict, ErrorResponse{
+			Error:   "CANNOT_DELETE_SELF",
+			Message: "No podés eliminar tu propia cuenta.",
+			Status:  http.StatusConflict,
+		})
+
+	case errors.Is(err, domain.ErrLastTenantAdmin):
+		c.JSON(http.StatusConflict, ErrorResponse{
+			Error:   "LAST_TENANT_ADMIN",
+			Message: domain.ErrLastTenantAdmin.Error(),
+			Status:  http.StatusConflict,
+		})
+
 	case errors.Is(err, domainUsers.ErrInvalidStatus):
 		c.JSON(http.StatusBadRequest, ErrorResponse{
 			Error:   "INVALID_STATUS",

@@ -24,6 +24,9 @@ var (
 	// ErrCannotDeactivateSelf admin cannot deactivate their own account
 	ErrCannotDeactivateSelf = errors.New("admin cannot deactivate their own account")
 
+	// ErrCannotDeleteSelf nadie puede eliminar su propia cuenta
+	ErrCannotDeleteSelf = errors.New("user cannot delete their own account")
+
 	// ErrInvalidStatus the provided status value is not allowed
 	ErrInvalidStatus = errors.New("invalid status value")
 )

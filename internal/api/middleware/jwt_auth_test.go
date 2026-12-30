@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	jwt "github.com/golang-jwt/jwt/v5"
@@ -40,11 +41,12 @@ func (v claimsVerifier) Verify(tokenString string) (*jwt.Token, error) {
 // UpsertBySupabaseID. El resto de los métodos no los llama JWTAuth cuando no
 // hay activator (nil).
 type statusUserRepo struct {
-	status domain.UserStatus
+	status    domain.UserStatus
+	deletedAt *time.Time
 }
 
 func (r statusUserRepo) UpsertBySupabaseID(ctx context.Context, supabaseUserID, email string) (*domain.User, error) {
-	return &domain.User{ID: "test-user-id", Email: email, Status: r.status}, nil
+	return &domain.User{ID: "test-user-id", Email: email, Status: r.status, DeletedAt: r.deletedAt}, nil
 }
 func (statusUserRepo) GetBySupabaseID(ctx context.Context, supabaseUserID string) (*domain.User, error) {
 	return nil, errors.New("not implemented")
@@ -116,6 +118,15 @@ func TestJWTAuth_MissingSubClaim_Returns401(t *testing.T) {
 
 func TestJWTAuth_RevokedUser_Returns403(t *testing.T) {
 	r := newJWTAuthRouter(claimsVerifier{sub: "s", email: "e@x.com"}, statusUserRepo{status: domain.UserStatusRevoked})
+	w := doJWTAuthRequest(r, "Bearer any-token")
+	require.Equal(t, http.StatusForbidden, w.Code)
+}
+
+// La baja no cambia users.status: deleted_at tiene que alcanzar por sí solo.
+func TestJWTAuth_DeletedUser_Returns403(t *testing.T) {
+	now := time.Now()
+	r := newJWTAuthRouter(claimsVerifier{sub: "s", email: "e@x.com"},
+		statusUserRepo{status: domain.UserStatusActive, deletedAt: &now})
 	w := doJWTAuthRequest(r, "Bearer any-token")
 	require.Equal(t, http.StatusForbidden, w.Code)
 }

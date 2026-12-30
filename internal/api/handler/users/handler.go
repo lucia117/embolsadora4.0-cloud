@@ -370,11 +370,21 @@ func (h *Handler) DeleteUser(c *gin.Context) {
 		return
 	}
 
+	callerUUID := platform.UserID(c.Request.Context())
+	if callerUUID == nil {
+		c.JSON(http.StatusUnauthorized, ErrorResponse{
+			Error:   "UNAUTHORIZED",
+			Message: "Authenticated user identity not available",
+			Status:  http.StatusUnauthorized,
+		})
+		return
+	}
+
 	h.logger.Debug("delete user request", zap.String("tenant_id", tenantID), zap.String("user_id", userID))
 
 	includeGlobal := security.CanSeePlatformInternals(c.Request.Context())
 	crossTenant := security.IsCrossTenantRole(c.Request.Context())
-	err := h.service.DeleteUser(c.Request.Context(), tenantID, userID, crossTenant, includeGlobal)
+	err := h.service.DeleteUser(c.Request.Context(), tenantID, userID, callerUUID.String(), crossTenant, includeGlobal)
 	if err != nil {
 		h.logger.Error("delete user failed", zap.Error(err))
 		HandleError(c, err)
@@ -413,6 +423,7 @@ func userToResponse(user *domainUsers.User) dto.UserResponse {
 		Email:     user.Email,
 		Role:      user.Role,
 		TenantID:  user.TenantID,
+		Status:    user.Status,
 		Image:     user.Image,
 		CreatedAt: user.CreatedAt,
 		UpdatedAt: user.UpdatedAt,
