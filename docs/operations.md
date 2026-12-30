@@ -109,6 +109,7 @@ hay que revertir también la migración (`migrate ... down 1`), en el orden que 
 | Rate limit no actúa; `/health` → `redis: error` o `no configurado` | Redis caído o sin `REDIS_URL` | Falla abierto a propósito: la API sigue. Restaurar Redis o setear `REDIS_URL`. |
 | 400 `missing X-Tenant-ID header` / `X-Tenant-ID must be a valid UUID` | El cliente no manda el header o manda un valor inválido | Corregir el cliente. `/me` y `/auth/change-password` son las únicas rutas ABM que no lo piden. |
 | 403 `tenant access denied` | El usuario no tiene membresía activa en el tenant ni es operador de plataforma | Revisar `user_tenant_roles`. |
+| 403 `account suspended` | La cuenta está eliminada (`users.deleted_at`), revocada o deshabilitada | Esperado. Una cuenta eliminada no se recupera con una invitación nueva; para un corte reversible se usa `PATCH /api/v1/users/{id}/status`. |
 | 403 `password_change_required` | El usuario tiene cambio de contraseña forzado | Esperado: el usuario tiene que pasar por `POST /api/v1/auth/change-password`. |
 | El arranque falla con `missing required env vars` | Falta alguna obligatoria de `config.Load` | Ver la lista en [`development.md`](development.md#configuración). |
 | `schema_migrations.dirty = true` | Una migración falló a medias | Ver "Estado dirty / recuperación" en [`migrations/README.md`](../migrations/README.md). |

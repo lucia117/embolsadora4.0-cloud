@@ -14,6 +14,7 @@ import (
 
 	"github.com/tu-org/embolsadora-api/internal/domain"
 	"github.com/tu-org/embolsadora-api/internal/domain/users"
+	"github.com/tu-org/embolsadora-api/internal/repo/pg/user_roles"
 )
 
 // PostgresRepository implements Repository using PostgreSQL
@@ -31,6 +32,10 @@ func NewPostgresRepository(db *pgxpool.Pool) Repository {
 // if they hold an active membership in user_tenant_roles (auth-provisioned
 // users have tenant_id NULL — their membership is the source of truth).
 //
+// Las membresías suspendidas también se listan, con su estado: un usuario
+// deshabilitado tiene que seguir a la vista para poder habilitarlo de nuevo. El
+// LATERAL trae una sola fila por usuario aunque conviva una suspendida con otra activa.
+//
 // includeGlobal=false oculta a los miembros cuyo rol es is_global (super_admin,
 // tenant_manager). El filtro se aplica en el COUNT y en el SELECT: filtrar solo
 // el SELECT dejaría un `total` mayor que las filas devueltas y la paginación
@@ -40,8 +45,13 @@ func (r *PostgresRepository) ListByTenant(ctx context.Context, tenantID string, 
 	countQuery := `
 		SELECT COUNT(*)
 		FROM users u
-		LEFT JOIN user_tenant_roles utr
-			ON utr.user_id = u.id AND utr.tenant_id = $1 AND utr.status = 'active'
+		LEFT JOIN LATERAL (
+			SELECT t.id, t.role_id, t.status
+			FROM user_tenant_roles t
+			WHERE t.user_id = u.id AND t.tenant_id = $1 AND t.status IN ('active', 'suspended')
+			ORDER BY (t.status = 'active') DESC, t.assigned_at DESC NULLS LAST
+			LIMIT 1
+		) utr ON TRUE
 		LEFT JOIN roles r ON r.id = utr.role_id
 		WHERE u.deleted_at IS NULL
 		  AND (u.tenant_id = $1 OR utr.id IS NOT NULL)
@@ -59,10 +69,16 @@ func (r *PostgresRepository) ListByTenant(ctx context.Context, tenantID string, 
 		       COALESCE(u.last_name, '') AS last_name,
 		       u.email,
 		       COALESCE(utr.role_id, u.role) AS role,
-		       u.image, u.created_at, u.updated_at, u.deleted_at
+		       u.image, u.created_at, u.updated_at, u.deleted_at,
+		       COALESCE(utr.status, 'inactive') AS status
 		FROM users u
-		LEFT JOIN user_tenant_roles utr
-			ON utr.user_id = u.id AND utr.tenant_id = $1 AND utr.status = 'active'
+		LEFT JOIN LATERAL (
+			SELECT t.id, t.role_id, t.status
+			FROM user_tenant_roles t
+			WHERE t.user_id = u.id AND t.tenant_id = $1 AND t.status IN ('active', 'suspended')
+			ORDER BY (t.status = 'active') DESC, t.assigned_at DESC NULLS LAST
+			LIMIT 1
+		) utr ON TRUE
 		LEFT JOIN roles r ON r.id = utr.role_id
 		WHERE u.deleted_at IS NULL
 		  AND (u.tenant_id = $1 OR utr.id IS NOT NULL)
@@ -79,7 +95,7 @@ func (r *PostgresRepository) ListByTenant(ctx context.Context, tenantID string, 
 
 	var result []*users.User
 	for rows.Next() {
-		user, err := scanUser(rows)
+		user, err := scanUserWithStatus(rows)
 		if err != nil {
 			return nil, 0, fmt.Errorf("failed to scan user: %w", err)
 		}
@@ -123,15 +139,16 @@ func (r *PostgresRepository) GetByID(ctx context.Context, tenantID, userID strin
 		       COALESCE(u.last_name, '') AS last_name,
 		       u.email,
 		       COALESCE(utr.role_id, u.role) AS role,
-		       u.image, u.created_at, u.updated_at, u.deleted_at
+		       u.image, u.created_at, u.updated_at, u.deleted_at,
+		       COALESCE(utr.status, 'inactive') AS status
 		FROM users u
 		LEFT JOIN LATERAL (
-			SELECT t.tenant_id, t.role_id
+			SELECT t.tenant_id, t.role_id, t.status
 			FROM user_tenant_roles t
 			WHERE t.user_id = u.id
-			  AND t.status = 'active'
+			  AND t.status IN ('active', 'suspended')
 			  AND (t.tenant_id = $2 OR $4)
-			ORDER BY (t.tenant_id = $2) DESC, t.assigned_at DESC NULLS LAST
+			ORDER BY (t.tenant_id = $2) DESC, (t.status = 'active') DESC, t.assigned_at DESC NULLS LAST
 			LIMIT 1
 		) utr ON TRUE
 		LEFT JOIN roles r ON r.id = utr.role_id
@@ -142,7 +159,7 @@ func (r *PostgresRepository) GetByID(ctx context.Context, tenantID, userID strin
 	`
 
 	row := r.db.QueryRow(ctx, query, userID, tenantID, includeGlobal, crossTenant)
-	user, err := scanUser(row)
+	user, err := scanUserWithStatus(row)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, users.ErrNotFound
@@ -269,7 +286,7 @@ func (r *PostgresRepository) Update(ctx context.Context, user *users.User) (*use
 		WHERE id = $6 AND deleted_at IS NULL
 		  AND (tenant_id = $7 OR EXISTS (
 		      SELECT 1 FROM user_tenant_roles utr
-		      WHERE utr.user_id = $6 AND utr.tenant_id = $7 AND utr.status = 'active'
+		      WHERE utr.user_id = $6 AND utr.tenant_id = $7 AND utr.status IN ('active', 'suspended')
 		  ))
 		RETURNING id, COALESCE(tenant_id, $7) AS tenant_id, first_name, last_name, email, role, image, created_at, updated_at, deleted_at
 	`
@@ -286,27 +303,73 @@ func (r *PostgresRepository) Update(ctx context.Context, user *users.User) (*use
 	return updated, nil
 }
 
-// Delete soft-deletes a user by setting deleted_at.
-// Membership via user_tenant_roles also qualifies (see GetByID/Update).
+// Delete da de baja a un usuario en un tenant, en una sola transacción: revoca sus
+// membresías de ese tenant y, si no le queda ninguna en otro, marca la cuenta como
+// eliminada (deleted_at), que es lo que JWTAuth mira en cada request.
+//
+// La cuenta es una sola aunque el usuario pertenezca a varios tenants. Si todavía
+// tiene membresías en otro, no se elimina: el administrador de un cliente no puede
+// cortarle el acceso a los demás. Solo se desvincula del tenant que lo da de baja.
+//
+// Devuelve users.ErrNotFound si el usuario no existe, ya estaba eliminado o no
+// pertenece al tenant, y domain.ErrLastTenantAdmin si es su único administrador.
 func (r *PostgresRepository) Delete(ctx context.Context, tenantID, userID string) error {
-	query := `
-		UPDATE users SET deleted_at = CURRENT_TIMESTAMP
-		WHERE id = $1 AND deleted_at IS NULL
-		  AND (tenant_id = $2 OR EXISTS (
-		      SELECT 1 FROM user_tenant_roles utr
-		      WHERE utr.user_id = $1 AND utr.tenant_id = $2 AND utr.status = 'active'
-		  ))
-	`
-
-	result, err := r.db.Exec(ctx, query, userID, tenantID)
+	tx, err := r.db.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("failed to delete user: %w", err)
+		return fmt.Errorf("failed to begin transaction: %w", err)
 	}
+	defer tx.Rollback(ctx) //nolint:errcheck
 
-	if result.RowsAffected() == 0 {
+	// Bloquear al usuario serializa dos bajas simultáneas desde tenants distintos:
+	// sin esto, cada una vería la membresía de la otra y ninguna eliminaría la cuenta.
+	var belongs bool
+	err = tx.QueryRow(ctx, `
+		SELECT COALESCE(u.tenant_id = $2, FALSE) OR EXISTS (
+		    SELECT 1 FROM user_tenant_roles utr
+		    WHERE utr.user_id = u.id AND utr.tenant_id = $2 AND utr.status IN ('active', 'suspended')
+		)
+		FROM users u
+		WHERE u.id = $1 AND u.deleted_at IS NULL
+		FOR UPDATE OF u
+	`, userID, tenantID).Scan(&belongs)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return users.ErrNotFound
+		}
+		return fmt.Errorf("failed to lock user for deletion: %w", err)
+	}
+	if !belongs {
 		return users.ErrNotFound
 	}
 
+	if err := user_roles.EnsureNotLastAdmin(ctx, tx, tenantID, userID); err != nil {
+		return err
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE user_tenant_roles SET status = 'revoked', updated_at = NOW()
+		WHERE user_id = $1 AND tenant_id = $2 AND status <> 'revoked'
+	`, userID, tenantID); err != nil {
+		return fmt.Errorf("failed to revoke memberships: %w", err)
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE users u
+		SET deleted_at = CASE WHEN otras.existen THEN NULL ELSE CURRENT_TIMESTAMP END,
+		    tenant_id  = CASE WHEN otras.existen AND u.tenant_id = $2 THEN NULL ELSE u.tenant_id END
+		FROM (
+		    SELECT EXISTS (
+		        SELECT 1 FROM user_tenant_roles WHERE user_id = $1 AND status <> 'revoked'
+		    ) AS existen
+		) otras
+		WHERE u.id = $1
+	`, userID, tenantID); err != nil {
+		return fmt.Errorf("failed to delete user: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("failed to commit transaction: %w", err)
+	}
 	return nil
 }
 
@@ -335,17 +398,18 @@ func (r *PostgresRepository) GetByIDWithRoles(ctx context.Context, tenantID, use
 		       COALESCE(utr.role_id, u.role) AS role,
 		       u.image,
 		       u.created_at, u.updated_at, u.deleted_at,
+		       COALESCE(utr.status, 'inactive') AS status,
 		       r.id        AS role_id,
 		       r.name      AS role_name,
 		       r.permissions AS role_permissions
 		FROM users u
 		LEFT JOIN LATERAL (
-			SELECT t.tenant_id, t.role_id
+			SELECT t.tenant_id, t.role_id, t.status
 			FROM user_tenant_roles t
 			WHERE t.user_id = u.id
-			  AND t.status = 'active'
+			  AND t.status IN ('active', 'suspended')
 			  AND (t.tenant_id = $2 OR $4)
-			ORDER BY (t.tenant_id = $2) DESC, t.assigned_at DESC NULLS LAST
+			ORDER BY (t.tenant_id = $2) DESC, (t.status = 'active') DESC, t.assigned_at DESC NULLS LAST
 			LIMIT 1
 		) utr ON TRUE
 		LEFT JOIN roles r ON r.id = utr.role_id AND r.deleted_at IS NULL
@@ -364,7 +428,7 @@ func (r *PostgresRepository) GetByIDWithRoles(ctx context.Context, tenantID, use
 
 	err := row.Scan(
 		&u.ID, &u.TenantID, &u.FirstName, &u.LastName, &u.Email, &u.Role, &u.Image,
-		&u.CreatedAt, &u.UpdatedAt, &u.DeletedAt,
+		&u.CreatedAt, &u.UpdatedAt, &u.DeletedAt, &u.Status,
 		&roleID, &roleName, &rolePermsJSON,
 	)
 	if err != nil {
@@ -447,6 +511,20 @@ func (r *PostgresRepository) ListPendingByTenant(ctx context.Context, tenantID s
 	}
 
 	return result, nil
+}
+
+// scanUserWithStatus maps a row that carries the membership status as last column.
+func scanUserWithStatus(row interface {
+	Scan(dest ...interface{}) error
+}) (*users.User, error) {
+	var user users.User
+	if err := row.Scan(
+		&user.ID, &user.TenantID, &user.FirstName, &user.LastName, &user.Email, &user.Role,
+		&user.Image, &user.CreatedAt, &user.UpdatedAt, &user.DeletedAt, &user.Status,
+	); err != nil {
+		return nil, err
+	}
+	return &user, nil
 }
 
 // scanUser maps a row to a User struct

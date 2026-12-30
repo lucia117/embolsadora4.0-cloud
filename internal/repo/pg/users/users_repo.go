@@ -44,7 +44,7 @@ func (r *pgUserRepo) UpsertBySupabaseID(ctx context.Context, supabaseUserID, ema
 		          COALESCE(NULLIF(TRIM(CONCAT_WS(' ', first_name, last_name)), ''), name) AS name,
 		          status,
 		          auth_provider, email_verified_at, last_login_at,
-		          password_change_required, created_at, updated_at`
+		          password_change_required, created_at, updated_at, deleted_at`
 
 	row := r.db.QueryRow(ctx, q, uuid.New().String(), supabaseUserID, email)
 	return scanAuthUser(row)
@@ -57,7 +57,7 @@ func (r *pgUserRepo) GetBySupabaseID(ctx context.Context, supabaseUserID string)
 		       COALESCE(NULLIF(TRIM(CONCAT_WS(' ', first_name, last_name)), ''), name) AS name,
 		       status,
 		       auth_provider, email_verified_at, last_login_at,
-		       password_change_required, created_at, updated_at
+		       password_change_required, created_at, updated_at, deleted_at
 		FROM users
 		WHERE supabase_user_id = $1`
 
@@ -79,7 +79,7 @@ func (r *pgUserRepo) GetByID(ctx context.Context, id string) (*domain.User, erro
 		       COALESCE(NULLIF(TRIM(CONCAT_WS(' ', first_name, last_name)), ''), name) AS name,
 		       status,
 		       auth_provider, email_verified_at, last_login_at,
-		       password_change_required, created_at, updated_at
+		       password_change_required, created_at, updated_at, deleted_at
 		FROM users
 		WHERE id = $1`
 
@@ -138,6 +138,7 @@ func scanAuthUser(row pgx.Row) (*domain.User, error) {
 		&u.PasswordChangeRequired,
 		&u.CreatedAt,
 		&u.UpdatedAt,
+		&u.DeletedAt,
 	)
 	if err != nil {
 		return nil, err

@@ -25,4 +25,6 @@ type User struct {
 	PasswordChangeRequired bool
 	CreatedAt              time.Time
 	UpdatedAt              time.Time
+	// DeletedAt distinto de nil: la cuenta fue eliminada y no puede operar.
+	DeletedAt *time.Time
 }

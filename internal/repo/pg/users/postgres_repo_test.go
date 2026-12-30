@@ -89,12 +89,14 @@ func TestDelete_UserWithNullTenantIDColumn_Succeeds(t *testing.T) {
 
 	db, err := pgxpool.New(context.Background(), dbURL)
 	require.NoError(t, err)
-	defer db.Close()
+	t.Cleanup(db.Close)
 
 	ctx := context.Background()
 	repo := users.NewPostgresRepository(db)
 
 	tenantID, userID := setupNullTenantUser(t, db)
+
+	seedUserWithRole(t, db, tenantID, "cliente_admin") // el único administrador no se puede eliminar
 
 	err = repo.Delete(ctx, tenantID, userID)
 	require.NoError(t, err, "Delete must succeed for a user whose tenant_id column is NULL but who has an active user_tenant_roles membership")
