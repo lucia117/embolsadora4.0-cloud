@@ -153,10 +153,22 @@ const (
 	// Does not affect 'pending' assignments (those are managed via invitation flow).
 	// $4 = includeGlobal: mismo criterio que RevokeQuery — suspender al superadmin
 	// desde PATCH /users/:id/status sería un efecto observable sobre un invisible.
+	//
+	// Toca una sola fila: un usuario puede tener asignaciones revocadas viejas en el
+	// mismo tenant, y reactivarlas todas chocaría contra idx_utr_active_unique (y
+	// devolvería roles que ya se le habían quitado). Gana la vigente; si no hay, la
+	// más reciente.
 	UpdateStatusQuery = `
 		UPDATE user_tenant_roles utr
 		SET status = $1, updated_at = NOW()
-		WHERE utr.user_id = $2 AND utr.tenant_id = $3 AND utr.status != 'pending'
+		WHERE utr.id = (
+			SELECT t.id
+			FROM user_tenant_roles t
+			WHERE t.user_id = $2 AND t.tenant_id = $3 AND t.status <> 'pending'
+			ORDER BY (t.status = 'active') DESC, (t.status = 'suspended') DESC,
+			         t.assigned_at DESC NULLS LAST, t.created_at DESC
+			LIMIT 1
+		)
 		  AND (COALESCE((SELECT r.is_global FROM roles r WHERE r.id = utr.role_id), FALSE) = FALSE OR $4)
 		RETURNING utr.id, utr.user_id, utr.tenant_id, utr.role_id, utr.status, utr.assigned_by, utr.assigned_at, utr.created_at, utr.updated_at
 	`

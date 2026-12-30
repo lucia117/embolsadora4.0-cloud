@@ -14,6 +14,8 @@ import (
 	domainUsers "github.com/tu-org/embolsadora-api/internal/domain/users"
 )
 
+const dummyCallerID = "00000000-0000-0000-0000-000000000000"
+
 // fakeUsersRepo implementa usersRepo.Repository.
 type fakeUsersRepo struct {
 	listResult []*domainUsers.User
@@ -201,23 +203,30 @@ func TestGetUserWithRoles(t *testing.T) {
 }
 
 func TestDeleteUser(t *testing.T) {
+	t.Run("nadie se elimina a sí mismo", func(t *testing.T) {
+		repo := &fakeUsersRepo{getResult: &domainUsers.User{ID: "abc", TenantID: "tenant-real"}}
+		svc := newTestService(repo, &fakeUserRoleRepo{})
+		err := svc.DeleteUser(context.Background(), "tenant-request", "ABC", "abc", true, true)
+		require.ErrorIs(t, err, domainUsers.ErrCannotDeleteSelf)
+		require.Empty(t, repo.deleteCalls)
+	})
 	t.Run("usuario no encontrado en el precheck nunca llama Delete", func(t *testing.T) {
 		repo := &fakeUsersRepo{getErr: domainUsers.ErrNotFound}
 		svc := newTestService(repo, &fakeUserRoleRepo{})
-		err := svc.DeleteUser(context.Background(), "tenant-request", "u1", false, false)
+		err := svc.DeleteUser(context.Background(), "tenant-request", "u1", dummyCallerID, false, false)
 		require.ErrorIs(t, err, domainUsers.ErrNotFound)
 		require.Empty(t, repo.deleteCalls, "un usuario invisible en el precheck no debe llegar a Delete")
 	})
 	t.Run("error de Delete", func(t *testing.T) {
 		repo := &fakeUsersRepo{getResult: &domainUsers.User{ID: "u1", TenantID: "tenant-real"}, deleteErr: domainUsers.ErrNotFound}
 		svc := newTestService(repo, &fakeUserRoleRepo{})
-		err := svc.DeleteUser(context.Background(), "tenant-request", "u1", false, false)
+		err := svc.DeleteUser(context.Background(), "tenant-request", "u1", dummyCallerID, false, false)
 		require.ErrorIs(t, err, domainUsers.ErrNotFound)
 	})
 	t.Run("feliz borra contra el tenant REAL del target, no el de la request", func(t *testing.T) {
 		repo := &fakeUsersRepo{getResult: &domainUsers.User{ID: "u1", TenantID: "tenant-real"}}
 		svc := newTestService(repo, &fakeUserRoleRepo{})
-		err := svc.DeleteUser(context.Background(), "tenant-request", "u1", true, false)
+		err := svc.DeleteUser(context.Background(), "tenant-request", "u1", dummyCallerID, true, false)
 		require.NoError(t, err)
 		require.Len(t, repo.deleteCalls, 1)
 		require.Equal(t, "tenant-real", repo.deleteCalls[0].tenantID, "debe usar current.TenantID, no el tenantID de la request")

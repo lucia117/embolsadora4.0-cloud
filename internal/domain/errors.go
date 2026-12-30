@@ -23,6 +23,10 @@ var ErrCannotChangeOwnRole = errors.New("no se puede cambiar el rol de la propia
 // ErrAssignmentNotFound is returned when a user-role assignment does not exist.
 var ErrAssignmentNotFound = errors.New("user-role assignment not found")
 
+// ErrLastTenantAdmin is returned when an operation would leave a tenant without
+// any active administrator. El texto llega tal cual a la pantalla.
+var ErrLastTenantAdmin = errors.New("Es el único administrador activo del cliente. Asigná otro administrador antes de continuar.") //nolint:staticcheck // mensaje para el usuario final
+
 // ErrInvalidRoleID is returned when the provided role_id does not exist in the roles table.
 var ErrInvalidRoleID = errors.New("invalid roleId: role does not exist")
 

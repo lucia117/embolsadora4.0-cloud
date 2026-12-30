@@ -101,6 +101,12 @@ idempotente del usuario local (`ON CONFLICT (supabase_user_id)`), y activa invit
 pendientes del usuario. Si el JWKS no responde, `Verify` devuelve el sentinel
 `ErrJWKSUnavailable` y `JWTAuth` responde **503**, no 401.
 
+`JWTAuth` rechaza con **403** `account suspended` las cuentas eliminadas (`users.deleted_at`),
+revocadas o deshabilitadas. Se evalúa en cada request, así que una baja no espera a que venza
+el token. Eliminar un usuario revoca sus membresías en el tenant; la cuenta se elimina solo si
+no pertenece a otro. Ningún tenant puede quedar sin administrador activo: eliminar, suspender,
+revocar o cambiar el rol del último devuelve **409** (`user_roles.EnsureNotLastAdmin`).
+
 ### Tenant y RBAC
 
 - `TenantFromHeader` lee `X-Tenant-ID` (UUID, canonicalizado a minúsculas porque los

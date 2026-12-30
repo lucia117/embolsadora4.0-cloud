@@ -86,11 +86,14 @@ func JWTAuth(verifier security.Verifier, authUC *usecases.AuthUsecase, activator
 			return
 		}
 
-		// Status check: revoked or disabled accounts are rejected
-		if user.Status == domain.UserStatusRevoked || user.Status == domain.UserStatusDisabled {
+		// Status check: deleted, revoked or disabled accounts are rejected. Se mira
+		// en cada request, así que la baja corta el acceso sin esperar a que venza
+		// el token. ProvisionUser no revive la cuenta: su upsert no toca deleted_at.
+		if user.DeletedAt != nil || user.Status == domain.UserStatusRevoked || user.Status == domain.UserStatusDisabled {
 			Log.Warn("account suspended",
 				zap.String("supabase_user_id", sub),
 				zap.String("status", string(user.Status)),
+				zap.Bool("deleted", user.DeletedAt != nil),
 				zap.String("endpoint", c.Request.URL.Path),
 			)
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "error": "account suspended"})
